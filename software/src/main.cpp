@@ -12,7 +12,7 @@
 #define COFFEE_EXTRACTION_OUT D2  /* ascaso coffee extraction */
 
 /* manuel extraction without grinder sync */
-#define MANUAL_EXTRACTION         false    /* enable manual extraction */
+#define MANUAL_EXTRACTION         true    /* enable manual extraction */
 #define MANUAL_EXTRACTION_TIME    30000u  /* extraction time [ms] */
 #define MANUAL_EXTRACTION_WEIGTH  36000u  /* extraction weigth [ms] */
 
@@ -141,7 +141,8 @@ void loop (void)
         /* wait on recipe from grinder */
         if (IsRecipeAvailable())
         {
-          if (ReceiveRecipe(&sExtractionTarget))
+          bool finished;
+          if (ReceiveRecipe(&sExtractionTarget, &finished))
           { xTransition = true; }
           else { Serial.printf("Error receiving recipe"); }
         }
@@ -159,6 +160,13 @@ void loop (void)
       }
       case STATE_WAIT_SWITCH:
       {
+        // #TODO: Vorerst zum Testen
+        //delay(5000u);
+        //eCoffeState = STATE_START_EXTRACTION;
+        //Serial.printf("eCoffeeState = STATE_SEND_FEEDBACK\n");
+        //sExtractionActual.u32Weight = 36000u;
+        //sExtractionActual.u32Time = 30000u;
+
         /*** transision ***/
         if (xCoffeSwitchState)
         {
@@ -196,24 +204,26 @@ void loop (void)
         bool xTransition = false;
         sExtractionActual.u32Weight = (uint32_t)(ReadScale() * 1000.0);
         sExtractionActual.u32Time = millis() - u64ExtractionStartTime;
+
+        //SendRecipe(&sExtractionActual, false);
         
         Serial.printf("  - weight: %d/%d mg, time: %d/%d ms\n",
                       sExtractionActual.u32Weight, sExtractionTarget.u32Weight, sExtractionActual.u32Time, sExtractionTarget.u32Time);
-
-        /* extraction time reached */
-        if (sExtractionActual.u32Time >= (sExtractionTarget.u32Time + COFFEE_EXTRACTION_DELAY))
-        {
-          Serial.printf("  - extraction time reached\n");
-          xTransition = true;
-        }
-
+              
         /* coffee weight reached */
         if (sExtractionActual.u32Weight >= sExtractionTarget.u32Weight)
         {
           Serial.printf("  - coffee weight reached\n");
           xTransition = true;
         }
-
+        
+        /* extraction timeout */
+        if (sExtractionActual.u32Time >= ((sExtractionTarget.u32Time * 2u) + COFFEE_EXTRACTION_DELAY))
+        {
+          Serial.printf("  - extraction timeout\n");
+          xTransition = true;
+        }
+                      
         /* coffee extraction cancelled by user */
         if (xCoffeSwitchState)
         {
@@ -241,7 +251,7 @@ void loop (void)
         Serial.printf("extraction finished\n  - extraction weight: %d mg, extraction time: %d ms\n",
                  sExtractionActual.u32Weight, sExtractionActual.u32Time);
         
-        (void)SendRecipe(&sExtractionActual);
+        (void)SendRecipe(&sExtractionActual, true);
         
         /*** transition ***/
         eCoffeState = STATE_WAIT_FEEDBACK;

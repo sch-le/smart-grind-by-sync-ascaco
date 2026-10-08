@@ -9,8 +9,9 @@
 #define COMM_TIMEOUT_MS 1000u   /* ACK-Timeout [ms] */
 #define COMM_MAX_TX_RETRIES 5u  /* max. retries after timeout */
 
-#define SERVICE_ID_RECIPE 0x00u
-#define SERVICE_ID_ACK    0xFFu
+#define SERVICE_ID_RECIPE           0x00u
+#define SERVICE_ID_RECIPE_FINISHED  0x01u
+#define SERVICE_ID_ACK              0xFFu
 
 typedef enum {
   RECIPE_COMM_IDLE = 0,
@@ -72,12 +73,16 @@ void InitRecipe(void)
   u8RxLen = 0u;
 }
 
-bool SendRecipe(STRUCT_RECIPE * psRecipe)
+bool SendRecipe(STRUCT_RECIPE * psRecipe, bool finished)
 {
   if (psRecipe == nullptr) { return false; }
 
   /* copy data to tx buffer */
-  abyTxBuffer[0u] = (uint8_t)SERVICE_ID_RECIPE;
+  if (finished) {
+    abyTxBuffer[0u] = (uint8_t)SERVICE_ID_RECIPE_FINISHED;
+  } else {
+    abyTxBuffer[0u] = (uint8_t)SERVICE_ID_RECIPE;
+  }
   memcpy(&abyTxBuffer[1u], psRecipe, sizeof(STRUCT_RECIPE));
   u8TxLen = sizeof(STRUCT_RECIPE) + 1u;
   
@@ -91,18 +96,19 @@ bool IsRecipeAvailable(void)
 {
   if (u8RxLen > 0u)
   {
-    if (abyRxBuffer[0u] == SERVICE_ID_RECIPE)
+    if ((abyRxBuffer[0u] == SERVICE_ID_RECIPE) || (abyRxBuffer[0u] == SERVICE_ID_RECIPE_FINISHED))
     { return true; }
   }
   return false;
 }
 
-bool ReceiveRecipe(STRUCT_RECIPE * psRecipe)
+bool ReceiveRecipe(STRUCT_RECIPE * psRecipe, bool * finished)
 {
-  if (psRecipe == nullptr) { return false;}
+  if ((psRecipe == nullptr) || (finished == nullptr)) { return false; }
 
   if (!IsRecipeAvailable()) { return false; }
   memcpy(psRecipe, &abyRxBuffer[1u], sizeof(STRUCT_RECIPE));
+  *finished = (abyRxBuffer[0u] == SERVICE_ID_RECIPE_FINISHED);
 
   /* send ACK back, #TODO: senden kann an dieser stelle im callback noch fehlschalgen, hier müsste eigentlich nochmal überprüft werden */
   uint8_t ack = SERVICE_ID_ACK;
