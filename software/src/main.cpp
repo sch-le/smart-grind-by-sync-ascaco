@@ -12,20 +12,21 @@
 #define COFFEE_EXTRACTION_OUT D2  /* ascaso coffee extraction */
 
 /* manuel extraction without grinder sync */
-#define MANUAL_EXTRACTION         true    /* enable manual extraction */
+#define MANUAL_EXTRACTION         false    /* enable manual extraction */
 #define MANUAL_EXTRACTION_TIME    30000u  /* extraction time [ms] */
-#define MANUAL_EXTRACTION_WEIGTH  36000u  /* extraction weigth [ms] */
+#define MANUAL_EXTRACTION_WEIGTH  28000u  /* extraction weigth [ms] */
 
 #define COFFEE_PIN_DEBOUNCE_DELAY         250u  /* debounce delay for coffee switch [ms] */
 #define COFFEE_EXTRACTION_DELAY           200u  /* delay between switch press and extraction start [ms] */
-#define COFFEE_EXTRACTION_SWITCH_IMPULSE  50u   /* min. impulse duration [ms] */ 
+#define COFFEE_EXTRACTION_SWITCH_IMPULSE  50u   /* min. impulse duration [ms] */
+#define COFFEE_EXTRACTION_SWITCH_HOLDING  1000u /* min. impulse duration [ms] */
 
 /* os */
 #define TIME_CYCLE  20u /* os cycle periode */
 #define HEARTBEAT_COUNT 50u /* heartbeat count for 1s */
 
 /* scale calibration weigth */
-#define CAL_WEIGHT 200.0
+#define CAL_WEIGHT 100.0
 
 /* extraction state */
 typedef enum {
@@ -52,7 +53,9 @@ static uint64_t u64ExtractionStartTime;
 static ENUM_STATE eCoffeState;
 static boolean xCalibrateScale;
 static boolean xCoffeSwitchState;
+static boolean xCoffeSwitchHoldingState;
 static boolean xCoffeSwitchRising;
+static boolean xRecipeAvailable;
 
 /* extraction parameters*/
 static STRUCT_RECIPE sExtractionTarget;
@@ -143,8 +146,16 @@ void loop (void)
         {
           bool finished;
           if (ReceiveRecipe(&sExtractionTarget, &finished))
-          { xTransition = true; }
+          { 
+            xTransition = true;
+            xRecipeAvailable = true;
+          }
           else { Serial.printf("Error receiving recipe"); }
+        }
+        if (xCoffeSwitchHoldingState)
+        {
+          xTransition = true;
+          xRecipeAvailable = false;
         }
         #endif
         /*** transision ***/
@@ -160,19 +171,14 @@ void loop (void)
       }
       case STATE_WAIT_SWITCH:
       {
-        // #TODO: Vorerst zum Testen
-        //delay(5000u);
-        //eCoffeState = STATE_START_EXTRACTION;
-        //Serial.printf("eCoffeeState = STATE_SEND_FEEDBACK\n");
-        //sExtractionActual.u32Weight = 36000u;
-        //sExtractionActual.u32Time = 30000u;
-
+ 
         /*** transision ***/
-        if (xCoffeSwitchState)
+        if (xCoffeSwitchState || xCoffeSwitchHoldingState)
         {
-          Serial.printf("eCoffeeState = START_EXTRACTION\n");
+          Serial.printf("eCoffeeState = STATE_TARE\n");
           xCoffeSwitchState = false;
-          eCoffeState = STATE_START_EXTRACTION;
+          xCoffeSwitchHoldingState = false;
+          eCoffeState = STATE_TARE;
         }
         
         break;
@@ -182,8 +188,8 @@ void loop (void)
         TareScale();
 
         /*** transision ***/
-        eCoffeState = STATE_TARE;
-        Serial.printf("eCoffeeState = STATE_TARE\n");
+        eCoffeState = STATE_START_EXTRACTION;
+        Serial.printf("eCoffeeState = STATE_START_EXTRACTION\n");
       
         break;
       }
@@ -195,30 +201,36 @@ void loop (void)
 
         /*** transision ***/
         eCoffeState = STATE_EXTRACTION;
-        Serial.printf("eCoffeeState = STATE_START_EXTRACTION\n");
+        Serial.printf("eCoffeeState = STATE_EXTRACTION\n");
       
         break;
       }
       case STATE_EXTRACTION:
       {
         bool xTransition = false;
-        sExtractionActual.u32Weight = (uint32_t)(ReadScale() * 1000.0);
+        float fWeight = ReadScale();
+        if (fWeight < 0.0f) { fWeight = 0.0f; }
+        sExtractionActual.u32Weight = (uint32_t)(fWeight * 1000.0);
         sExtractionActual.u32Time = millis() - u64ExtractionStartTime;
 
-        //SendRecipe(&sExtractionActual, false);
+        if (xRecipeAvailable)
+        {
+          SendRecipe(&sExtractionActual, false);
+          eRecipeRes = CycleRecipe();
+        }
         
         Serial.printf("  - weight: %d/%d mg, time: %d/%d ms\n",
                       sExtractionActual.u32Weight, sExtractionTarget.u32Weight, sExtractionActual.u32Time, sExtractionTarget.u32Time);
               
         /* coffee weight reached */
-        if (sExtractionActual.u32Weight >= sExtractionTarget.u32Weight)
+        if ((sExtractionActual.u32Weight >= sExtractionTarget.u32Weight) && (sExtractionTarget.u32Weight != 0u))
         {
           Serial.printf("  - coffee weight reached\n");
           xTransition = true;
         }
         
         /* extraction timeout */
-        if (sExtractionActual.u32Time >= ((sExtractionTarget.u32Time * 2u) + COFFEE_EXTRACTION_DELAY))
+        if (sExtractionActual.u32Time >= ((sExtractionTarget.u32Time * 2u) + COFFEE_EXTRACTION_DELAY) && (sExtractionTarget.u32Time != 0u))
         {
           Serial.printf("  - extraction timeout\n");
           xTransition = true;
@@ -239,9 +251,10 @@ void loop (void)
           #if (defined(MANUAL_EXTRACTION) && (MANUAL_EXTRACTION == true)) 
           eCoffeState = STATE_WAIT_RECEIPE;
           #else
-          eCoffeState = STATE_SEND_FEEDBACK;
+          if (xRecipeAvailable) { eCoffeState = STATE_SEND_FEEDBACK; }
+          else { eCoffeState = STATE_WAIT_RECEIPE; }
           #endif
-          Serial.printf("eCoffeeState = STATE_FEEDBACK\n");
+          Serial.printf("eCoffeeState = STATE_SEND_FEEDBACK\n");
         }
 
         break;
@@ -286,7 +299,7 @@ void loop (void)
     {
       u32HeartbeatCount = 0u;
       digitalWrite(LED_BUILTIN, !digitalRead(LED_BUILTIN));
-      Serial.printf("Heartbeat\n");
+      Serial.printf("[%lu ms] Heartbeat | Scale: %f g\n", millis(), ReadScale());
     }
   }
 }
@@ -299,13 +312,23 @@ void OnCoffeeSwitchRising (void)
 
 void OnCoffeeSwitchFalling (void)
 {
+  if (((millis() - u64CoffeSwitchImpulseTime) > COFFEE_EXTRACTION_SWITCH_HOLDING)
+      && (u64CoffeSwitchImpulseTime != 0u))
+  {
+    u64CoffeSwitchDebounceLastTime = millis();
+    u64CoffeSwitchImpulseTime = 0u;
+    xCoffeSwitchHoldingState = true;
+    Serial.printf("[%lu ms] Switch: Holding\n", millis());
+    return;
+  }
+
   if (((millis() - u64CoffeSwitchImpulseTime) > COFFEE_EXTRACTION_SWITCH_IMPULSE)
       && (u64CoffeSwitchImpulseTime != 0u))
   {
     u64CoffeSwitchDebounceLastTime = millis();
     u64CoffeSwitchImpulseTime = 0u;
     xCoffeSwitchState = true;
-    Serial.println("Toggle");
+    Serial.printf("[%lu ms] Switch: Impulse\n", millis());
   }
 }
 

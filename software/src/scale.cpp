@@ -3,12 +3,12 @@
 #include "HX711.h"              /* wegen Wägezelle */
 #include <Preferences.h>        /* wegen Flashzugriff */
 
-#define LOADCELL_DOUT_PIN       7u
-#define LOADCELL_SCK_PIN        8u
+#define LOADCELL_DOUT_PIN       10u
+#define LOADCELL_SCK_PIN        17u
 #define LOADCELL_SCALE_UNIT     1.0f
-#define LOADCELL_NUM_AVG        1u   /* Anzahl an Lesevorgängen zur Mittelwertbildung */
-#define LOADCELL_NUM_AVG_TARE   10u  /* Anzahl an Lesevorgängen zur Mittelwertbildung */
-#define LOADCELL_NUM_AVG_CAL    20u  /* Anzahl an Lesevorgängen zur Mittelwertbildung */
+#define LOADCELL_NUM_AVG        2u   /* Anzahl an Lesevorgängen zur Mittelwertbildung */
+#define LOADCELL_NUM_AVG_TARE   25u  /* Anzahl an Lesevorgängen zur Mittelwertbildung */
+#define LOADCELL_NUM_AVG_CAL    50u  /* Anzahl an Lesevorgängen zur Mittelwertbildung */
 
 #define LOADCELL_APP_NAME "scale"
 
